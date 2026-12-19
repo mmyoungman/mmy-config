@@ -1,0 +1,7 @@
+[Unit]
+Description=Check fans and temperatures
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/hwcheck
+SuccessExitStatus=1

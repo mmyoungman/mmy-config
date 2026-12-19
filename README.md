@@ -80,6 +80,30 @@ config_files/xfce4/capture.sh
 Both stop xfconfd so it cannot flush stale settings over the new file. New
 bindings take effect after logging out and back in.
 
+### Hardware check
+
+`config_files/hwcheck/hwcheck` reads fan speeds and temperatures from hwmon
+and raises a desktop notification, with an alarm sound, when a fan stops, a
+temperature passes its limit, or a sensor disappears. A systemd user timer runs
+it shortly after login and then every minute. Problems are rechecked after a
+few seconds before alerting, and repeat every ten minutes while they last.
+
+The fan headers, sensor names and limits are one board's, so the playbook only
+turns the timer on when `board_name` is in its `hwcheck_boards` list. The
+script and units are linked on every workstation regardless; another board
+needs its settings at the top of the script and its name added to that list.
+
+A sensor whose driver the running kernel does not ship at all, such as the
+chipset's `prom21-xhci` on the 6.18 LTS kernel, gets one notice per login
+instead of the alarm. A driver the kernel does ship but no sensor showing up
+is still treated as a problem.
+
+Run it by hand for a reading, or with `--test` to see what an alert looks like:
+```
+hwcheck
+hwcheck --test
+```
+
 ### archive/
 
 Old configs kept for reference, not used by the playbook — Windows 10 keyboard

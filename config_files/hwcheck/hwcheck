@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""Check fan speeds and temperatures; raise a desktop notification on problems.
+
+Run by the hwcheck.timer systemd user unit. Run by hand for a report:
+    hwcheck            # print readings, notify only on problems
+    hwcheck --test     # also send a sample alert notification
+"""
+import glob
+import json
+import os
+import subprocess
+import sys
+import time
+
+# ---- Settings -------------------------------------------------------------
+
+# Fans that should always be spinning: (driver, sysfs name, friendly name).
+# fan4 and fan7 are empty headers on this board, so they are not listed.
+FANS = [
+    ("nct6799", "fan1", "Fan 1"),
+    ("nct6799", "fan2", "Fan 2"),
+    ("nct6799", "fan3", "Fan 3"),
+    ("nct6799", "fan5", "Fan 5"),
+    ("nct6799", "fan6", "Fan 6"),
+]
+FAN_MIN_RPM = 150
+
+# Temperatures: (driver, sensor label or sysfs name, friendly name, limit in C,
+# kernel module or None).
+# When a kernel module is named and the running kernel does not ship it at all,
+# the sensor gets one gentle notice per login instead of the repeating alarm.
+# If the kernel does ship it and the sensor is still missing, that is a problem.
+TEMPS = [
+    ("k10temp", "Tctl", "CPU", 90, None),
+    ("amdgpu", "edge", "GPU", 95, None),
+    ("nvme", "Composite", "SSD", 75, None),
+    ("spd5118", "temp1", "RAM", 65, None),
+    ("nct6799", "SYSTIN", "Motherboard", 65, None),
+    # prom21-xhci is in linux-cachyos 7.3+, not in the 6.18 LTS kernel.
+    ("prom21_xhci", "temp1", "Chipset", 85, "prom21-xhci"),
+]
+
+REPEAT_MINUTES = 10   # re-alert this often while a problem persists
+ALARM_SOUND = "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"
+ALARM_REPEATS = 2     # times to play the alarm sound per alert
+RECHECK_SECONDS = 5  # a problem must still be there after this long
+
+# ---------------------------------------------------------------------------
+
+STATE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "hwcheck.json")
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def devices(driver):
+    return [d for d in sorted(glob.glob("/sys/class/hwmon/hwmon*"))
+            if read(d + "/name") == driver]
+
+
+def kernel_has_module(module, release=None):
+    """True if the kernel ships this module, loadable or built in.
+
+    Answers True when the module lists can't be read, so a sensor is never
+    skipped just because the check itself failed.
+    """
+    base = f"/lib/modules/{release or os.uname().release}"
+    wanted = module.replace("-", "_")
+    readable = False
+    for listing in ("modules.dep", "modules.builtin"):
+        text = read(f"{base}/{listing}")
+        if text is None:
+            continue
+        readable = True
+        for line in text.splitlines():
+            stem = os.path.basename(line.split(":", 1)[0]).split(".ko")[0]
+            if stem.replace("-", "_") == wanted:
+                return True
+    return not readable
+
+
+def check():
+    """Return (problems, summary lines, unsupported-sensor notices)."""
+    problems, lines, notices = [], [], []
+
+    for driver, name, label in FANS:
+        devs = devices(driver)
+        raw = read(f"{devs[0]}/{name}_input") if devs else None
+        if raw is None:
+            problems.append(f"{label}: no reading (is the {driver} driver loaded?)")
+            continue
+        rpm = int(raw)
+        lines.append(f"{label}: {rpm} RPM")
+        if rpm < FAN_MIN_RPM:
+            problems.append(f"{label} has stopped ({rpm} RPM)")
+
+    for driver, key, label, limit, module in TEMPS:
+        if module and not kernel_has_module(module):
+            notices.append(f"{label}: sensor not supported by this kernel "
+                           f"({os.uname().release}, no {module} driver)")
+            continue
+        devs = devices(driver)
+        found = False
+        for i, dev in enumerate(devs):
+            for inp in sorted(glob.glob(dev + "/temp*_input")):
+                base = inp[: -len("_input")]
+                if key not in (read(base + "_label"), os.path.basename(base)):
+                    continue
+                raw = read(inp)
+                if raw is None:
+                    continue
+                found = True
+                temp = int(raw) / 1000
+                tag = f"{label} {i + 1}" if len(devs) > 1 else label
+                lines.append(f"{tag}: {temp:.0f}°C (limit {limit}°C)")
+                if temp >= limit:
+                    problems.append(f"{tag} is {temp:.0f}°C (limit {limit}°C)")
+        if not found:
+            problems.append(f"{label}: temperature sensor not found")
+
+    return problems, lines, notices
+
+
+def key(problem):
+    """The part of a problem message that names the component."""
+    return problem.split(":")[0].split(" has ")[0].split(" is ")[0]
+
+
+def notify(title, body, urgency="critical"):
+    try:
+        subprocess.run(
+            ["notify-send", "-a", "Hardware check", "-u", urgency,
+             "-i", "dialog-warning" if urgency == "critical" else "dialog-information",
+             title, body],
+            check=False, timeout=10)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"could not send notification: {e}")
+    if urgency == "critical":
+        beep()
+
+
+def beep():
+    """Play the alarm sound so the alert is noticed even in a fullscreen game."""
+    try:
+        for _ in range(ALARM_REPEATS):
+            subprocess.run(["pw-play", ALARM_SOUND], check=False, timeout=15)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"could not play alarm sound: {e}")
+
+
+def main():
+    if "--test" in sys.argv:
+        notify("Hardware problem (test)", "This is what an alert looks like.")
+
+    problems, lines, notices = check()
+    if problems:
+        # Ignore one-off glitches: only keep problems that persist.
+        time.sleep(RECHECK_SECONDS)
+        again, lines, notices = check()
+        first = {key(p) for p in problems}
+        problems = [a for a in again if key(a) in first]
+
+    print("\n".join(lines))
+    for n in notices:
+        print("NOTICE:", n)
+    for p in problems:
+        print("PROBLEM:", p)
+
+    try:
+        with open(STATE) as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        state = None  # first run since login
+
+    now = time.time()
+    keys = sorted(key(p) for p in problems)
+
+    if problems:
+        changed = state is None or state.get("keys") != keys
+        due = state is not None and now - state.get("alerted", 0) >= REPEAT_MINUTES * 60
+        if changed or due:
+            notify("Hardware problem", "\n".join(problems))
+            alerted = now
+        else:
+            alerted = state.get("alerted", 0)
+    else:
+        alerted = 0
+        if state is None:
+            notify("Hardware check OK", "\n".join(lines), urgency="low")
+        elif state.get("keys"):
+            notify("Hardware back to normal", "\n".join(lines), urgency="normal")
+
+    # Unsupported sensors: one gentle notice per login (the state file lives in
+    # XDG_RUNTIME_DIR, so it is cleared at logout), and again if the list changes.
+    noticed = sorted(key(n) for n in notices)
+    if noticed and (state is None or state.get("noticed") != noticed):
+        notify("Sensor not monitored", "\n".join(notices), urgency="normal")
+
+    with open(STATE, "w") as f:
+        json.dump({"keys": keys, "alerted": alerted, "noticed": noticed}, f)
+
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

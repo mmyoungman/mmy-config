@@ -22,6 +22,11 @@
       - { src: tmux, dest: .config/tmux }
       # Run by the XFCE panel's genmon plugin; see config_files/xfce4.
       - { src: xfce4/sys-genmon.sh, dest: .local/bin/sys-genmon.sh }
+      # Fan and temperature alerts. Linked everywhere, but the timer is only
+      # turned on by the task below, on the board the script is written for.
+      - { src: hwcheck/hwcheck, dest: .local/bin/hwcheck }
+      - { src: hwcheck/hwcheck.service, dest: .config/systemd/user/hwcheck.service }
+      - { src: hwcheck/hwcheck.timer, dest: .config/systemd/user/hwcheck.timer }
       - { src: vscode-settings.json, dest: .config/Code/User/settings.json }
       - { src: vscode-settings.json, dest: .config/Code - OSS/User/settings.json }
   tasks:
@@ -183,6 +188,28 @@
     - name: Set bash/nvim/vscode/idea config
       include_role:
         name: dotfiles
+
+    # The fan headers, sensor names and limits in config_files/hwcheck/hwcheck
+    # are this board's, so the timer is only turned on here. Anywhere else it
+    # would find none of them and sound the alarm every ten minutes; the files
+    # are still linked, so pointing the script at new hardware and adding its
+    # board below is all another machine needs. The board model, not the
+    # hostname, because hostnames don't belong in this repo.
+    #
+    # daemon_reload because the dotfiles role may have just replaced the unit
+    # files with links, and systemd keeps the copies it read until told.
+    - name: Turn on the hardware check timer
+      become: no
+      systemd_service:
+        name: hwcheck.timer
+        scope: user
+        enabled: yes
+        state: started
+        daemon_reload: yes
+      when: ansible_facts['board_name'] | default('') in hwcheck_boards
+      vars:
+        hwcheck_boards:
+          - ProArt B850-CREATOR WIFI NEO
 
     # check_mode: no because a command task skipped under --check registers
     # rc 0, which would make the guard below pass on a non-XFCE machine. This
