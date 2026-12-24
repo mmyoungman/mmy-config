@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# xfce4-genmon-plugin script: discrete AMD GPU (load, VRAM, power), network rate,
+# xfce4-genmon-plugin script: largest AMD/NVIDIA GPU (load, VRAM, power), network rate,
 # system RAM, swap and free space and disk I/O on /. Panel text is two lines:
 #   GPU   4%  15.8/15.9G   27W  NET ↓ 1.2M ↑ 0.1M     SSD  88%    R  12K
 #   MEM  12%   3.6/30.0G        SWP   2%   1.2/62.0G  53.0G free  W 1.2M
@@ -90,51 +90,75 @@ dsk2="$dsk2  W$(rate "$dwr")"
 memtool="$memtool
 Read:      $(rate "$drd")/s   Write: $(rate "$dwr")/s   (${disk:-?})"
 
-# Pick the amdgpu card with the most VRAM (skips the iGPU).
+# Pick the card with the most VRAM (skips the iGPU).
 dev=""; best=0
 for d in /sys/class/drm/card[0-9]/device /sys/class/drm/card[0-9][0-9]/device; do
   [ -r "$d/mem_info_vram_total" ] || continue
   t=$(<"$d/mem_info_vram_total")
   (( t > best )) && { best=$t; dev=$d; }
 done
-[ -n "$dev" ] || { printf '<txt> GPU n/a  %s  %s \n %s  %s  %s </txt>\n<tool>%s</tool>\n' "$nettxt" "$dsk1" "$memtxt" "$swptxt" "$dsk2" "$memtool"; exit 0; }
-
-hw=$(echo "$dev"/hwmon/hwmon*)
-rd() { [ -r "$1" ] && cat "$1" 2>/dev/null || echo 0; }
-
-busy=$(rd "$dev/gpu_busy_percent")
-membusy=$(rd "$dev/mem_busy_percent")
-vu=$(rd "$dev/mem_info_vram_used")
-vt=$(rd "$dev/mem_info_vram_total")
-gu=$(rd "$dev/mem_info_gtt_used")
-
-pw=$(rd "$hw/power1_average"); [ "$pw" = 0 ] && pw=$(rd "$hw/power1_input")
-cap=$(rd "$hw/power1_cap")
-sclk=$(rd "$hw/freq1_input"); mclk=$(rd "$hw/freq2_input")
-fan=$(rd "$hw/fan1_input")
-
-# Temperatures by label (edge / junction / mem), in °C.
-declare -A temp
-for l in "$hw"/temp*_label; do
-  [ -r "$l" ] || continue
-  temp[$(<"$l")]=$(( $(rd "${l%_label}_input") / 1000 ))
-done
+# nvidia-smi prints its errors on stdout, e.g. after a driver update that hasn't
+# been rebooted into, so only a numeric first field counts as a reading.
+nv=""
+if command -v nvidia-smi >/dev/null; then
+  IFS='|' read -r nt nu nbusy nmembusy npw ncap nsclk nmclk ntemp nname < <(
+    nvidia-smi --query-gpu=memory.total,memory.used,utilization.gpu,utilization.memory,power.draw,enforced.power.limit,clocks.sm,clocks.mem,temperature.gpu,name \
+      --format=csv,noheader,nounits 2>/dev/null | sort -nr | head -1 | sed 's/, /|/g')
+  [[ $nt =~ ^[0-9]+$ ]] && (( nt * 1048576 > best )) && nv=1
+fi
+[ -n "$dev$nv" ] || { printf '<txt> GPU n/a  %s  %s \n %s  %s  %s </txt>\n<tool>%s</tool>\n' "$nettxt" "$dsk1" "$memtxt" "$swptxt" "$dsk2" "$memtool"; exit 0; }
 
 gib() { awk -v b="$1" 'BEGIN{printf "%.1f", b/1073741824}'; }
 mib() { echo $(( $1 / 1048576 )); }
 
-printf '<txt> GPU %3d%%  %4s/%sG  %3dW  %s     %s \n %s        %s  %s </txt>\n' \
-  "$busy" "$(gib "$vu")" "$(gib "$vt")" $(( pw / 1000000 )) "$nettxt" "$dsk1" "$memtxt" "$swptxt" "$dsk2"
+if [ -n "$nv" ]; then
+  [[ $nbusy =~ ^[0-9]+$ ]] || nbusy=0
+  busy=$nbusy
+  vu=$(( nu * 1048576 )); vt=$(( nt * 1048576 ))
+  watts=${npw%%.*}; [[ $watts =~ ^[0-9]+$ ]] || watts=0
+  gputool="<b>Discrete GPU</b> (${nname})
+Load:      ${busy}%   (memory controller ${nmembusy}%)
+VRAM:      ${nu} / ${nt} MiB
+Power:     ${watts} W / ${ncap%%.*} W cap
+Clocks:    core ${nsclk} MHz, mem ${nmclk} MHz
+Temp:      ${ntemp}°C"
+else
+  hw=$(echo "$dev"/hwmon/hwmon*)
+  rd() { [ -r "$1" ] && cat "$1" 2>/dev/null || echo 0; }
 
-cat <<EOF
-<tool><b>Discrete GPU</b> ($(basename "$(dirname "$dev")"))
+  busy=$(rd "$dev/gpu_busy_percent")
+  membusy=$(rd "$dev/mem_busy_percent")
+  vu=$(rd "$dev/mem_info_vram_used")
+  vt=$(rd "$dev/mem_info_vram_total")
+  gu=$(rd "$dev/mem_info_gtt_used")
+
+  pw=$(rd "$hw/power1_average"); [ "$pw" = 0 ] && pw=$(rd "$hw/power1_input")
+  cap=$(rd "$hw/power1_cap")
+  sclk=$(rd "$hw/freq1_input"); mclk=$(rd "$hw/freq2_input")
+  fan=$(rd "$hw/fan1_input")
+
+  # Temperatures by label (edge / junction / mem), in °C.
+  declare -A temp
+  for l in "$hw"/temp*_label; do
+    [ -r "$l" ] || continue
+    temp[$(<"$l")]=$(( $(rd "${l%_label}_input") / 1000 ))
+  done
+  watts=$(( pw / 1000000 ))
+  gputool="<b>Discrete GPU</b> ($(basename "$(dirname "$dev")"))
 Load:      ${busy}%   (memory controller ${membusy}%)
 VRAM:      $(mib "$vu") / $(mib "$vt") MiB
 GTT:       $(mib "$gu") MiB (system RAM used by GPU)
-Power:     $(( pw / 1000000 )) W / $(( cap / 1000000 )) W cap
+Power:     ${watts} W / $(( cap / 1000000 )) W cap
 Clocks:    core $(( sclk / 1000000 )) MHz, mem $(( mclk / 1000000 )) MHz
 Temps:     edge ${temp[edge]:-?}°C, hotspot ${temp[junction]:-?}°C, mem ${temp[mem]:-?}°C
-Fan:       ${fan} rpm
+Fan:       ${fan} rpm"
+fi
+
+printf '<txt> GPU %3d%%  %4s/%sG  %3dW  %s     %s \n %s        %s  %s </txt>\n' \
+  "$busy" "$(gib "$vu")" "$(gib "$vt")" "$watts" "$nettxt" "$dsk1" "$memtxt" "$swptxt" "$dsk2"
+
+cat <<EOF
+<tool>${gputool}
 
 ${memtool}</tool>
 <txtclick>missioncenter</txtclick>

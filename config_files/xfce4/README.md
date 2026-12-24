@@ -22,8 +22,9 @@ gets overwritten.
 - `panel/*.rc` — settings for the monitor plugins that don't use xfconf. The
   number in each filename is that plugin's id in the panel file.
 - `sys-genmon.sh` — the GPU, network, memory, swap and disk readout, linked
-  into `~/.local/bin` with the rest of the dotfiles. The GPU part is AMD only:
-  it reads amdgpu's sysfs files, and shows `n/a` where there is no such card.
+  into `~/.local/bin` with the rest of the dotfiles. The GPU shown is whichever
+  AMD or NVIDIA card has the most VRAM, read from amdgpu's sysfs files or
+  `nvidia-smi`; it shows `n/a` where there is neither.
   Disk space and read/write rates are for whichever disk holds `/`; the space
   figure turns yellow under 8% free and red under 2%.
 
