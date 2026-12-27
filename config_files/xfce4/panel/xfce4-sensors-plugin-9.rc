@@ -39,8 +39,8 @@ Address=0
 Name=NVME
 Color=#00B000
 Show=true
-Min=39.849998474121094
-Max=40.849998474121094
+Min=10
+Max=80
 
 [Chip5]
 Name=r8169_0_800:00-0
@@ -55,8 +55,8 @@ Address=0
 Name=RAM
 Color=#00B000
 Show=true
-Min=29.25
-Max=29.25
+Min=10
+Max=55
 
 [Chip7]
 Name=prom21_xhci-c00
@@ -115,7 +115,7 @@ Address=1
 Name=gpufan
 Color=#00B000
 Show=true
-Min=0
+Min=-1
 Max=3500
 
 [Chip9_Feature3]
@@ -124,7 +124,7 @@ Name=GPU
 Color=#00B000
 Show=true
 Min=0
-Max=30
+Max=100
 
 [Chip10]
 Name=ACPI
