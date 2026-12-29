@@ -71,7 +71,7 @@ Address=18
 Name=fan1
 Color=#00B000
 Show=true
-Min=478
+Min=100
 Max=3500
 
 [Chip8_Feature19]
@@ -79,7 +79,7 @@ Address=19
 Name=fan2
 Color=#00B000
 Show=true
-Min=384
+Min=100
 Max=3500
 
 [Chip8_Feature20]
@@ -87,7 +87,7 @@ Address=20
 Name=fan3
 Color=#00B000
 Show=true
-Min=1208
+Min=100
 Max=3500
 
 [Chip8_Feature22]
@@ -95,7 +95,7 @@ Address=22
 Name=fan5
 Color=#00B000
 Show=true
-Min=370
+Min=100
 Max=3500
 
 [Chip8_Feature23]
@@ -103,7 +103,7 @@ Address=23
 Name=fan6
 Color=#00B000
 Show=true
-Min=1205
+Min=100
 Max=3500
 
 [Chip9]
