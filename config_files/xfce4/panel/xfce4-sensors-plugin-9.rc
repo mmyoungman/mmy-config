@@ -24,7 +24,7 @@ Name=CPU
 Color=#00B000
 Show=true
 Min=0
-Max=80
+Max=90
 
 [Chip3]
 Name=amdgpu-e00
